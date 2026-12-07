@@ -1,0 +1,1 @@
+A log-structured merge tree buffers writes in memory and flushes sorted segments to disk.

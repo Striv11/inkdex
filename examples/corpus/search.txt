@@ -1,0 +1,1 @@
+Inverted indexes map terms to the documents containing them. BM25 ranks documents by term frequency and rarity.
