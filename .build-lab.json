@@ -1,0 +1,1 @@
+{"name":"inkdex","description":"A full-text search engine in Go: inverted index, BM25, phrase queries, on-disk segments, web UI.","language":"Go","arc_days":7,"pages":false}

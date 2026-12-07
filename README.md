@@ -1,0 +1,54 @@
+# inkdex
+
+> A full-text search engine in Go: inverted index, BM25 ranking, phrase queries, on-disk segments with merging, and a web UI.
+
+![CI](https://github.com/Striv11/inkdex/actions/workflows/ci.yml/badge.svg)
+
+## Problem
+Grepping a growing pile of notes or docs gets slow and returns matches in no useful order. People need ranked, typo-tolerant-ish, instant search over their own files without running Elasticsearch.
+
+## Motivation
+Build the core of a search engine from scratch with only the standard library: text analysis, positional postings, Okapi BM25, a segment-based on-disk format with background merging (the Lucene design), and an HTTP API plus small web UI.
+
+## Architecture
+```
+files -> analysis (tokenize, stopwords, stem) -> in-memory segment (postings + positions)
+      -> flush -> immutable on-disk segment -> merge policy -> fewer, larger segments
+query -> parse (terms, "phrases", -not) -> per-segment postings -> BM25 -> top-k heap -> HTTP/CLI
+```
+Invariants: postings are sorted by doc id; positions count stopwords so phrase distances stay correct; segments are immutable once written.
+
+Packages: `internal/analysis` (tokenizer, stemmer), `internal/index` (index + BM25), `cmd/inkdex` (CLI).
+
+## Setup
+Requires Go 1.22+.
+```
+bash check.sh                      # format, vet, race-enabled tests
+go run ./cmd/inkdex search examples/corpus "ranking documents"
+```
+
+## Demo
+Status: **Day 1 CLI works** (in-memory index, BM25):
+```
+$ go run ./cmd/inkdex search examples/corpus "ranking documents"
+3 docs indexed, 1 hits
+ 1. search.txt                               2.171
+```
+Planned: web UI with highlighted snippets, and a benchmark on a Wikipedia-sized corpus.
+
+## Design decisions & trade-offs
+- Light suffix stemmer instead of full Porter: predictable, easy to test, occasional odd stems (`foxes` -> `foxe`) that are consistent between index and query time.
+- Stopword positions are preserved to make phrase queries exact.
+- BM25 with k1=1.2, b=0.75; IDF uses the non-negative `ln(1 + ...)` variant.
+
+## Roadmap
+See [PLAN.md](PLAN.md).
+- [x] Analyzer, in-memory index, BM25, CLI
+- [ ] Query parser and phrase queries
+- [ ] On-disk segment format
+- [ ] Segment merging and deletes
+- [ ] HTTP API and web UI
+- [ ] Benchmarks and docs
+
+## License
+MIT. See [LICENSE](LICENSE).
