@@ -8,3 +8,9 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Tests include a hand-computed BM25 score; `check.sh` runs gofmt, go vet and `go test -race`.
 - Learned: the simple S-stemmer yields `foxes` -> `foxe`; acceptable since it's applied consistently to documents and queries.
 - Next: query parser with phrase queries (Day 2).
+
+## 2026-12-08 — Day 2
+- Added `internal/query`: parser for terms, `"phrases"`, `-exclusions` and `OR` (table-driven tests, unterminated-quote error).
+- Index now has `SearchQuery`; phrases match via positional postings with offsets taken from analyzer positions, so stopword gaps are exact. Phrases are BM25-scored with phrase frequency; exclusions filter results. `Search(string)` parses leniently.
+- Design call: implicit join stays OR (ranked) so Day 1 behavior is unchanged; `OR` is an explicit synonym. Compound tokens like `well-known` are treated as phrases.
+- Next: on-disk segment format with checksum (Day 3).

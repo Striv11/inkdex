@@ -61,3 +61,72 @@ func TestPositions(t *testing.T) {
 		t.Fatalf("positions %+v", p)
 	}
 }
+
+func phraseIndex() *Index {
+	ix := New()
+	ix.Add("adj", "the quick brown fox")
+	ix.Add("swap", "brown quick fox")
+	ix.Add("gap", "quick red brown fox")
+	ix.Add("stop", "the president of the united states")
+	ix.Add("nostop", "president united states")
+	return ix
+}
+
+func names(hits []Hit) []string {
+	var out []string
+	for _, h := range hits {
+		out = append(out, h.Name)
+	}
+	return out
+}
+
+func TestPhraseRequiresAdjacencyAndOrder(t *testing.T) {
+	got := names(phraseIndex().Search(`"quick brown"`, 0))
+	if len(got) != 1 || got[0] != "adj" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestPhraseRespectsStopwordGaps(t *testing.T) {
+	// "president of the united" has two stopwords between; the phrase
+	// "president united" must not match "the president of the united states".
+	got := names(phraseIndex().Search(`"president united"`, 0))
+	if len(got) != 1 || got[0] != "nostop" {
+		t.Fatalf("got %v", got)
+	}
+	// Same stopword gap in the query matches the same gap in the document.
+	got = names(phraseIndex().Search(`"president of the united"`, 0))
+	if len(got) != 1 || got[0] != "stop" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestExclusion(t *testing.T) {
+	got := names(phraseIndex().Search(`fox -red`, 0))
+	if len(got) != 2 || got[0] == "gap" || got[1] == "gap" {
+		t.Fatalf("got %v", got)
+	}
+	if hits := phraseIndex().Search(`-fox`, 0); len(hits) != 0 {
+		t.Fatalf("exclusion-only query matched %v", hits)
+	}
+	got = names(phraseIndex().Search(`fox -"quick brown"`, 0))
+	if len(got) != 2 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestPhraseFrequencyBoostsScore(t *testing.T) {
+	ix := New()
+	ix.Add("once", "red fox here and other words")
+	ix.Add("twice", "red fox and red fox again")
+	hits := ix.Search(`"red fox"`, 0)
+	if len(hits) != 2 || hits[0].Name != "twice" {
+		t.Fatalf("got %+v", hits)
+	}
+}
+
+func TestUnterminatedQuoteIsLenient(t *testing.T) {
+	if hits := phraseIndex().Search(`"quick brown`, 0); len(hits) == 0 {
+		t.Fatal("expected fallback to plain terms")
+	}
+}

@@ -18,7 +18,7 @@ query -> parse (terms, "phrases", -not) -> per-segment postings -> BM25 -> top-k
 ```
 Invariants: postings are sorted by doc id; positions count stopwords so phrase distances stay correct; segments are immutable once written.
 
-Packages: `internal/analysis` (tokenizer, stemmer), `internal/index` (index + BM25), `cmd/inkdex` (CLI).
+Packages: `internal/analysis` (tokenizer, stemmer), `internal/query` (query parser), `internal/index` (index, phrase matching, BM25), `cmd/inkdex` (CLI).
 
 ## Setup
 Requires Go 1.22+.
@@ -36,6 +36,15 @@ $ go run ./cmd/inkdex search examples/corpus "ranking documents"
 ```
 Planned: web UI with highlighted snippets, and a benchmark on a Wikipedia-sized corpus.
 
+## Query syntax
+| Query | Meaning |
+|-------|---------|
+| `a b` / `a OR b` | ranked; a doc needs at least one term |
+| `"a b"` | exact phrase, adjacent and in order; stopword gaps count (`"president united"` does not match "president of the united") |
+| `-c`, `-"a b"` | exclude docs matching the term/phrase |
+
+Phrases are scored like terms using their phrase frequency. An unterminated quote falls back to plain terms.
+
 ## Design decisions & trade-offs
 - Light suffix stemmer instead of full Porter: predictable, easy to test, occasional odd stems (`foxes` -> `foxe`) that are consistent between index and query time.
 - Stopword positions are preserved to make phrase queries exact.
@@ -44,7 +53,7 @@ Planned: web UI with highlighted snippets, and a benchmark on a Wikipedia-sized 
 ## Roadmap
 See [PLAN.md](PLAN.md).
 - [x] Analyzer, in-memory index, BM25, CLI
-- [ ] Query parser and phrase queries
+- [x] Query parser and phrase queries
 - [ ] On-disk segment format
 - [ ] Segment merging and deletes
 - [ ] HTTP API and web UI

@@ -2,10 +2,13 @@
 package index
 
 import (
+	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/Striv11/inkdex/internal/analysis"
+	"github.com/Striv11/inkdex/internal/query"
 )
 
 // Posting records one term's occurrences in one document.
@@ -64,9 +67,22 @@ const (
 	b  = 0.75
 )
 
-// Search ranks documents containing at least one query term by Okapi BM25
-// and returns the top k (all if k <= 0). Ties break by lower doc id.
-func (ix *Index) Search(query string, k int) []Hit {
+// Search runs a query string (see package query) and returns the top k hits
+// (all if k <= 0). A malformed query, such as an unterminated quote, is
+// retried with the quotes dropped; use SearchQuery to get the parse error.
+func (ix *Index) Search(qs string, k int) []Hit {
+	q, err := query.Parse(qs)
+	if err != nil {
+		q, _ = query.Parse(strings.ReplaceAll(qs, `"`, " "))
+	}
+	return ix.SearchQuery(q, k)
+}
+
+// SearchQuery ranks documents matching at least one Should clause by Okapi
+// BM25, skipping documents matched by any MustNot clause. A phrase is scored
+// like a term whose frequency is its number of exact occurrences. Ties break
+// by lower doc id.
+func (ix *Index) SearchQuery(q query.Query, k int) []Hit {
 	n := float64(len(ix.names))
 	if n == 0 {
 		return nil
@@ -75,24 +91,34 @@ func (ix *Index) Search(query string, k int) []Hit {
 	if avg == 0 {
 		avg = 1
 	}
+	excluded := map[int]bool{}
+	for _, c := range q.MustNot {
+		for d := range ix.matches(c) {
+			excluded[d] = true
+		}
+	}
 	scores := map[int]float64{}
 	seen := map[string]bool{}
-	for _, term := range analysis.Terms(query) {
-		if seen[term] {
+	for _, c := range q.Should {
+		m := ix.matches(c)
+		key := fmt.Sprintf("%t:%s", c.Phrase, strings.Join(analysis.Terms(c.Text), " "))
+		if len(m) == 0 || seen[key] {
 			continue
 		}
-		seen[term] = true
-		plist := ix.postings[term]
-		df := float64(len(plist))
+		seen[key] = true
+		df := float64(len(m))
 		idf := math.Log(1 + (n-df+0.5)/(df+0.5))
-		for _, p := range plist {
-			tf := float64(len(p.Positions))
-			norm := tf * (k1 + 1) / (tf + k1*(1-b+b*float64(ix.docLen[p.Doc])/avg))
-			scores[p.Doc] += idf * norm
+		for d, freq := range m {
+			tf := float64(freq)
+			norm := tf * (k1 + 1) / (tf + k1*(1-b+b*float64(ix.docLen[d])/avg))
+			scores[d] += idf * norm
 		}
 	}
 	hits := make([]Hit, 0, len(scores))
 	for d, s := range scores {
+		if excluded[d] {
+			continue
+		}
 		hits = append(hits, Hit{Doc: d, Name: ix.names[d], Score: s})
 	}
 	sort.Slice(hits, func(i, j int) bool {
@@ -105,4 +131,67 @@ func (ix *Index) Search(query string, k int) []Hit {
 		hits = hits[:k]
 	}
 	return hits
+}
+
+// matches returns doc -> frequency for a clause. A plain clause that analyzes
+// to several terms (e.g. "well-known") is treated as a phrase.
+func (ix *Index) matches(c query.Clause) map[int]int {
+	toks := analysis.Analyze(c.Text)
+	out := map[int]int{}
+	switch len(toks) {
+	case 0:
+		return out
+	case 1:
+		for _, p := range ix.postings[toks[0].Term] {
+			out[p.Doc] = len(p.Positions)
+		}
+		return out
+	}
+	return ix.phrase(toks)
+}
+
+// phrase finds documents where toks occur at their relative offsets
+// (stopword gaps preserved by the analyzer's positions).
+func (ix *Index) phrase(toks []analysis.Token) map[int]int {
+	lists := make([][]Posting, len(toks))
+	for i, t := range toks {
+		lists[i] = ix.postings[t.Term]
+		if len(lists[i]) == 0 {
+			return nil
+		}
+	}
+	out := map[int]int{}
+	for _, p0 := range lists[0] {
+		others := make([][]int, len(toks))
+		ok := true
+		for i := 1; i < len(toks) && ok; i++ {
+			j := sort.Search(len(lists[i]), func(x int) bool { return lists[i][x].Doc >= p0.Doc })
+			if j == len(lists[i]) || lists[i][j].Doc != p0.Doc {
+				ok = false
+				break
+			}
+			others[i] = lists[i][j].Positions
+		}
+		if !ok {
+			continue
+		}
+		count := 0
+		for _, start := range p0.Positions {
+			good := true
+			for i := 1; i < len(toks); i++ {
+				want := start + toks[i].Pos - toks[0].Pos
+				if x := sort.SearchInts(others[i], want); x == len(others[i]) || others[i][x] != want {
+					good = false
+					break
+				}
+			}
+			if good {
+				count++
+			}
+		}
+		if count > 0 {
+			out[p0.Doc] = count
+		}
+	}
+	return out
 }
