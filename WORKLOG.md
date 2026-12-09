@@ -14,3 +14,10 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Index now has `SearchQuery`; phrases match via positional postings with offsets taken from analyzer positions, so stopword gaps are exact. Phrases are BM25-scored with phrase frequency; exclusions filter results. `Search(string)` parses leniently.
 - Design call: implicit join stays OR (ranked) so Day 1 behavior is unchanged; `OR` is an explicit synonym. Compound tokens like `well-known` are treated as phrases.
 - Next: on-disk segment format with checksum (Day 3).
+
+## 2026-12-09 — Day 3
+- Added the on-disk segment format (`internal/index/segment.go`): magic, doc table, sorted term dictionary, delta+varint postings and positions, CRC32 trailer; atomic `WriteFile` (temp + fsync + rename) and `ReadFile`.
+- `Decode` validates everything (checksum, sorted terms, doc id bounds, counts vs. remaining bytes, trailing bytes) and wraps `ErrCorrupt`.
+- Tests: fixture and seeded-random round trips (DeepEqual plus identical search results incl. phrases/exclusions), every single-byte flip and every truncation detected, malformed-but-correctly-checksummed bodies rejected, file round trip, delta-encoding size check.
+- Learned: the CRC catches random damage, so structural checks need tests that re-seal a bad body; otherwise they go unexercised.
+- Next: multi-segment writer with memory-threshold flush, tiered merge and atomic manifest (Day 4).

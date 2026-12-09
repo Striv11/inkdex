@@ -45,7 +45,11 @@ Planned: web UI with highlighted snippets, and a benchmark on a Wikipedia-sized 
 
 Phrases are scored like terms using their phrase frequency. An unterminated quote falls back to plain terms.
 
+## Segment format
+`Index.Encode/Decode` and `WriteFile/ReadFile` (see `internal/index/segment.go`): magic `INKSEG01`, doc table (name, length), terms sorted with delta+varint postings and positions, and a trailing CRC32. `WriteFile` writes a temp file, fsyncs and renames. `Decode` rejects bad magic, checksum mismatches, truncation and structurally invalid data (wrapping `ErrCorrupt`) without panicking or over-allocating.
+
 ## Design decisions & trade-offs
+- Segments are decoded fully into memory on open; a lazily-read term dictionary is a possible later optimization.
 - Light suffix stemmer instead of full Porter: predictable, easy to test, occasional odd stems (`foxes` -> `foxe`) that are consistent between index and query time.
 - Stopword positions are preserved to make phrase queries exact.
 - BM25 with k1=1.2, b=0.75; IDF uses the non-negative `ln(1 + ...)` variant.
@@ -54,7 +58,7 @@ Phrases are scored like terms using their phrase frequency. An unterminated quot
 See [PLAN.md](PLAN.md).
 - [x] Analyzer, in-memory index, BM25, CLI
 - [x] Query parser and phrase queries
-- [ ] On-disk segment format
+- [x] On-disk segment format
 - [ ] Segment merging and deletes
 - [ ] HTTP API and web UI
 - [ ] Benchmarks and docs
