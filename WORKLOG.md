@@ -21,3 +21,10 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Tests: fixture and seeded-random round trips (DeepEqual plus identical search results incl. phrases/exclusions), every single-byte flip and every truncation detected, malformed-but-correctly-checksummed bodies rejected, file round trip, delta-encoding size check.
 - Learned: the CRC catches random damage, so structural checks need tests that re-seal a bad body; otherwise they go unexercised.
 - Next: multi-segment writer with memory-threshold flush, tiered merge and atomic manifest (Day 4).
+
+## 2026-12-10 — Day 4
+- Refactored ranking into `searchSegments`, which computes N, average length and document frequency across all segments, so scores no longer depend on segment layout; `Index.SearchQuery` is now the one-segment case (Day 1-3 tests untouched and green).
+- Added `Merge` (order-preserving concatenation with doc-id shift) and `Store` (`internal/index/store.go`): memory buffer, flush at a doc threshold, tiered merge of adjacent same-tier segments, MANIFEST replaced atomically, orphan cleanup on open, RWMutex for concurrent use.
+- Tests: store results DeepEqual a single index (also with an unflushed tail), merge reduces segment count with identical results, merged postings equal a single index, tier policy bounds segment count, reopen persists, orphan/tmp cleanup, corrupt/missing segment rejected, race test.
+- Learned: per-segment BM25 would silently change rankings after merges; global stats plus adjacent-only merges is what makes "identical before and after" hold exactly, even for float scores.
+- Next: tombstone deletes/updates dropped on merge, and highlighted snippets (Day 5). The CLI does not use `Store` yet.

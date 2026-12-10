@@ -83,43 +83,85 @@ func (ix *Index) Search(qs string, k int) []Hit {
 // like a term whose frequency is its number of exact occurrences. Ties break
 // by lower doc id.
 func (ix *Index) SearchQuery(q query.Query, k int) []Hit {
-	n := float64(len(ix.names))
+	return searchSegments([]*Index{ix}, q, k)
+}
+
+// searchSegments ranks across segments as if they were one index: document
+// count, average length and document frequencies are global, so scores do not
+// depend on how documents are split into segments. Doc ids in hits are global:
+// the segment's base offset (sum of earlier segments' sizes) plus the local id.
+func searchSegments(segs []*Index, q query.Query, k int) []Hit {
+	var n, totalLen float64
+	for _, s := range segs {
+		n += float64(len(s.names))
+		totalLen += float64(s.totalLen)
+	}
 	if n == 0 {
 		return nil
 	}
-	avg := float64(ix.totalLen) / n
+	avg := totalLen / n
 	if avg == 0 {
 		avg = 1
 	}
-	excluded := map[int]bool{}
-	for _, c := range q.MustNot {
-		for d := range ix.matches(c) {
-			excluded[d] = true
-		}
+
+	// Distinct scoring clauses, keyed by their analyzed form.
+	type scoring struct {
+		c      query.Clause
+		perSeg []map[int]int
+		df     int
 	}
-	scores := map[int]float64{}
+	var clauses []*scoring
 	seen := map[string]bool{}
 	for _, c := range q.Should {
-		m := ix.matches(c)
 		key := fmt.Sprintf("%t:%s", c.Phrase, strings.Join(analysis.Terms(c.Text), " "))
-		if len(m) == 0 || seen[key] {
+		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		df := float64(len(m))
-		idf := math.Log(1 + (n-df+0.5)/(df+0.5))
-		for d, freq := range m {
-			tf := float64(freq)
-			norm := tf * (k1 + 1) / (tf + k1*(1-b+b*float64(ix.docLen[d])/avg))
-			scores[d] += idf * norm
+		clauses = append(clauses, &scoring{c: c, perSeg: make([]map[int]int, len(segs))})
+	}
+
+	scores := make([]map[int]float64, len(segs))
+	excluded := make([]map[int]bool, len(segs))
+	for i, s := range segs {
+		scores[i] = map[int]float64{}
+		excluded[i] = map[int]bool{}
+		for _, c := range q.MustNot {
+			for d := range s.matches(c) {
+				excluded[i][d] = true
+			}
+		}
+		for _, sc := range clauses {
+			m := s.matches(sc.c)
+			sc.perSeg[i] = m
+			sc.df += len(m)
 		}
 	}
-	hits := make([]Hit, 0, len(scores))
-	for d, s := range scores {
-		if excluded[d] {
+	for _, sc := range clauses {
+		if sc.df == 0 {
 			continue
 		}
-		hits = append(hits, Hit{Doc: d, Name: ix.names[d], Score: s})
+		df := float64(sc.df)
+		idf := math.Log(1 + (n-df+0.5)/(df+0.5))
+		for i, s := range segs {
+			for d, freq := range sc.perSeg[i] {
+				tf := float64(freq)
+				norm := tf * (k1 + 1) / (tf + k1*(1-b+b*float64(s.docLen[d])/avg))
+				scores[i][d] += idf * norm
+			}
+		}
+	}
+
+	var hits []Hit
+	base := 0
+	for i, s := range segs {
+		for d, sc := range scores[i] {
+			if excluded[i][d] {
+				continue
+			}
+			hits = append(hits, Hit{Doc: base + d, Name: s.names[d], Score: sc})
+		}
+		base += len(s.names)
 	}
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].Score != hits[j].Score {

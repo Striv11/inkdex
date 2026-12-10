@@ -48,6 +48,9 @@ Phrases are scored like terms using their phrase frequency. An unterminated quot
 ## Segment format
 `Index.Encode/Decode` and `WriteFile/ReadFile` (see `internal/index/segment.go`): magic `INKSEG01`, doc table (name, length), terms sorted with delta+varint postings and positions, and a trailing CRC32. `WriteFile` writes a temp file, fsyncs and renames. `Decode` rejects bad magic, checksum mismatches, truncation and structurally invalid data (wrapping `ErrCorrupt`) without panicking or over-allocating.
 
+## Segments, flush and merge
+`index.Open(dir, Options{FlushDocs, MergeFactor})` returns a `Store`: an in-memory buffer plus immutable segment files (`seg-NNNNNN.inkseg`) listed in a `MANIFEST` (JSON, replaced via temp file + fsync + rename + directory fsync). The buffer flushes to a new segment at `FlushDocs` documents; a tiered policy then merges any `MergeFactor` adjacent segments of the same size tier. Only adjacent segments merge, so global doc order (and tie-breaking) never changes. Search uses global statistics (doc count, average length, document frequency) across segments, so ranking is identical before and after a merge and identical to one big index. Crash safety: new segment files are written before the manifest commit and old ones deleted after; `Open` removes any file the manifest does not reference. Unflushed documents are not durable until `Flush`.
+
 ## Design decisions & trade-offs
 - Segments are decoded fully into memory on open; a lazily-read term dictionary is a possible later optimization.
 - Light suffix stemmer instead of full Porter: predictable, easy to test, occasional odd stems (`foxes` -> `foxe`) that are consistent between index and query time.
@@ -59,7 +62,8 @@ See [PLAN.md](PLAN.md).
 - [x] Analyzer, in-memory index, BM25, CLI
 - [x] Query parser and phrase queries
 - [x] On-disk segment format
-- [ ] Segment merging and deletes
+- [x] Multi-segment store, flush, tiered merge, atomic manifest
+- [ ] Deletes, updates, snippets
 - [ ] HTTP API and web UI
 - [ ] Benchmarks and docs
 
