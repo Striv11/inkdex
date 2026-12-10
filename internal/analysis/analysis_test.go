@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -37,5 +38,28 @@ func TestStem(t *testing.T) {
 		if got := Stem(in); got != want {
 			t.Errorf("Stem(%q)=%q want %q", in, got, want)
 		}
+	}
+}
+
+func TestAnalyzeSpans(t *testing.T) {
+	text := "The Quick, foxes! héllo"
+	spans := AnalyzeSpans(text)
+	want := []string{"quick", "foxe", "héllo"}
+	if len(spans) != len(want) {
+		t.Fatalf("got %+v", spans)
+	}
+	for i, sp := range spans {
+		if sp.Term != want[i] {
+			t.Errorf("term %d = %q, want %q", i, sp.Term, want[i])
+		}
+		if got := Stem(strings.ToLower(text[sp.Start:sp.End])); got != sp.Term {
+			t.Errorf("span %d covers %q which stems to %q, not %q", i, text[sp.Start:sp.End], got, sp.Term)
+		}
+	}
+	if spans[0].Pos != 1 || spans[2].Pos != 3 {
+		t.Errorf("positions should count the stopword: %+v", spans)
+	}
+	if got := Analyze(text); len(got) != 3 || got[0] != spans[0].Token {
+		t.Errorf("Analyze disagrees with AnalyzeSpans: %+v", got)
 	}
 }

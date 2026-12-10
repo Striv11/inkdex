@@ -20,23 +20,50 @@ func init() {
 	}
 }
 
+// Span is a Token together with the byte range [Start, End) of the source word.
+type Span struct {
+	Token
+	Start, End int
+}
+
 // Analyze splits text on non-alphanumeric runes, lowercases, drops stopwords
 // and applies a light suffix stemmer. Positions count every word, including
 // removed stopwords, so later phrase queries can respect distances.
 func Analyze(text string) []Token {
-	var out []Token
+	spans := AnalyzeSpans(text)
+	out := make([]Token, len(spans))
+	for i, sp := range spans {
+		out[i] = sp.Token
+	}
+	return out
+}
+
+// AnalyzeSpans is Analyze that also reports where each kept token sits in text,
+// which is what snippet highlighting needs.
+func AnalyzeSpans(text string) []Span {
+	var out []Span
 	pos := 0
-	words := strings.FieldsFunc(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	for _, w := range words {
-		w = strings.ToLower(w)
+	start := -1
+	emit := func(end int) {
+		w := strings.ToLower(text[start:end])
 		p := pos
 		pos++
-		if _, stop := stopwords[w]; stop {
-			continue
+		if _, stop := stopwords[w]; !stop {
+			out = append(out, Span{Token{Term: Stem(w), Pos: p}, start, end})
 		}
-		out = append(out, Token{Term: Stem(w), Pos: p})
+		start = -1
+	}
+	for i, r := range text {
+		word := unicode.IsLetter(r) || unicode.IsDigit(r)
+		switch {
+		case word && start < 0:
+			start = i
+		case !word && start >= 0:
+			emit(i)
+		}
+	}
+	if start >= 0 {
+		emit(len(text))
 	}
 	return out
 }
