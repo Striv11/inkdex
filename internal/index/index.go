@@ -22,14 +22,60 @@ type Index struct {
 	postings map[string][]Posting // postings lists sorted by Doc
 	docLen   []int
 	names    []string
-	totalLen int
+	totalLen int // total length of live documents
+
+	dead   map[int]bool     // tombstoned doc ids; never serialized (see Store)
+	byName map[string][]int // lazily built name -> doc ids
 }
 
 // New returns an empty index.
 func New() *Index { return &Index{postings: map[string][]Posting{}} }
 
-// NumDocs reports the number of indexed documents.
+// NumDocs reports the number of documents, including tombstoned ones.
 func (ix *Index) NumDocs() int { return len(ix.names) }
+
+// NumLive reports the number of documents that are not tombstoned.
+func (ix *Index) NumLive() int { return len(ix.names) - len(ix.dead) }
+
+// markDead tombstones a document. It reports whether the doc was live.
+// Dead documents are invisible to search and to ranking statistics, so results
+// are exactly those of an index that never contained them.
+func (ix *Index) markDead(doc int) bool {
+	if ix.dead[doc] {
+		return false
+	}
+	if ix.dead == nil {
+		ix.dead = map[int]bool{}
+	}
+	ix.dead[doc] = true
+	ix.totalLen -= ix.docLen[doc]
+	return true
+}
+
+// unmarkDead reverses markDead.
+func (ix *Index) unmarkDead(doc int) {
+	if ix.dead[doc] {
+		delete(ix.dead, doc)
+		ix.totalLen += ix.docLen[doc]
+	}
+}
+
+// liveDocs returns the live doc ids carrying name.
+func (ix *Index) liveDocs(name string) []int {
+	if ix.byName == nil {
+		ix.byName = make(map[string][]int, len(ix.names))
+		for d, n := range ix.names {
+			ix.byName[n] = append(ix.byName[n], d)
+		}
+	}
+	var out []int
+	for _, d := range ix.byName[name] {
+		if !ix.dead[d] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 // Name returns the external name of a document.
 func (ix *Index) Name(doc int) string { return ix.names[doc] }
@@ -46,6 +92,9 @@ func (ix *Index) Add(name, text string) int {
 		ix.postings[term] = append(ix.postings[term], Posting{Doc: doc, Positions: pos})
 	}
 	ix.names = append(ix.names, name)
+	if ix.byName != nil {
+		ix.byName[name] = append(ix.byName[name], doc)
+	}
 	ix.docLen = append(ix.docLen, len(toks))
 	ix.totalLen += len(toks)
 	return doc
@@ -93,7 +142,7 @@ func (ix *Index) SearchQuery(q query.Query, k int) []Hit {
 func searchSegments(segs []*Index, q query.Query, k int) []Hit {
 	var n, totalLen float64
 	for _, s := range segs {
-		n += float64(len(s.names))
+		n += float64(s.NumLive())
 		totalLen += float64(s.totalLen)
 	}
 	if n == 0 {
@@ -178,6 +227,14 @@ func searchSegments(segs []*Index, q query.Query, k int) []Hit {
 // matches returns doc -> frequency for a clause. A plain clause that analyzes
 // to several terms (e.g. "well-known") is treated as a phrase.
 func (ix *Index) matches(c query.Clause) map[int]int {
+	out := ix.rawMatches(c)
+	for d := range ix.dead {
+		delete(out, d)
+	}
+	return out
+}
+
+func (ix *Index) rawMatches(c query.Clause) map[int]int {
 	toks := analysis.Analyze(c.Text)
 	out := map[int]int{}
 	switch len(toks) {

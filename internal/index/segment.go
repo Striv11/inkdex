@@ -32,7 +32,11 @@ const segMagic = "INKSEG01"
 var ErrCorrupt = errors.New("index: corrupt segment")
 
 // Encode serializes the index as an immutable segment.
+// Tombstoned documents are not written.
 func (ix *Index) Encode() []byte {
+	if len(ix.dead) > 0 {
+		return Merge(ix).Encode()
+	}
 	var buf bytes.Buffer
 	buf.WriteString(segMagic)
 	putUvarint(&buf, uint64(len(ix.names)))

@@ -6,28 +6,41 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/Striv11/inkdex/internal/query"
 )
 
-// Merge concatenates segments, in order, into one. Document ids of later
-// segments are shifted by the sizes of earlier ones, so global doc ids and
-// therefore tie-breaking are unchanged by merging adjacent segments.
+// Merge concatenates segments, in order, into one, dropping tombstoned
+// documents. Surviving documents keep their relative order, and ids shift by
+// the number of live documents in earlier segments, so tie-breaking is
+// unchanged by merging adjacent segments.
 func Merge(segs ...*Index) *Index {
 	out := New()
 	for _, s := range segs {
-		base := len(out.names)
-		out.names = append(out.names, s.names...)
-		out.docLen = append(out.docLen, s.docLen...)
-		out.totalLen += s.totalLen
+		remap := make([]int, len(s.names))
+		for d, name := range s.names {
+			if s.dead[d] {
+				remap[d] = -1
+				continue
+			}
+			remap[d] = len(out.names)
+			out.names = append(out.names, name)
+			out.docLen = append(out.docLen, s.docLen[d])
+			out.totalLen += s.docLen[d]
+		}
 		for term, ps := range s.postings {
 			dst := out.postings[term]
 			for _, p := range ps {
-				dst = append(dst, Posting{Doc: p.Doc + base, Positions: p.Positions})
+				if nd := remap[p.Doc]; nd >= 0 {
+					dst = append(dst, Posting{Doc: nd, Positions: p.Positions})
+				}
 			}
-			out.postings[term] = dst
+			if len(dst) > 0 {
+				out.postings[term] = dst
+			}
 		}
 	}
 	return out
@@ -58,6 +71,9 @@ type manifest struct {
 	Version  int      `json:"version"`
 	NextID   int      `json:"next_id"`
 	Segments []string `json:"segments"` // oldest first
+	// Deleted lists tombstoned doc ids per segment file (sorted). Segments are
+	// immutable, so deletions live here and are dropped when segments merge.
+	Deleted map[string][]int `json:"deleted,omitempty"`
 }
 
 // Store is a directory-backed index made of immutable segments plus an
@@ -97,6 +113,12 @@ func Open(dir string, opt Options) (*Store, error) {
 		seg, err := ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, fmt.Errorf("index: segment %s: %w", name, err)
+		}
+		for _, d := range s.man.Deleted[name] {
+			if d < 0 || d >= seg.NumDocs() {
+				return nil, fmt.Errorf("index: manifest: segment %s: %w: tombstone %d out of range", name, ErrCorrupt, d)
+			}
+			seg.markDead(d)
 		}
 		s.segs = append(s.segs, seg)
 		live[name] = true
@@ -140,15 +162,85 @@ func (s *Store) NumSegments() int {
 	return len(s.segs)
 }
 
-// NumDocs reports all documents, including unflushed ones.
+// NumDocs reports all live documents, including unflushed ones.
 func (s *Store) NumDocs() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	n := s.buf.NumDocs()
+	n := s.buf.NumLive()
 	for _, g := range s.segs {
-		n += g.NumDocs()
+		n += g.NumLive()
 	}
 	return n
+}
+
+// Delete removes every live document named name and reports how many there
+// were. Deleting a document in a segment is durable on return (the tombstone
+// is committed with the manifest); deleting an unflushed one is as durable as
+// the Add it cancels.
+func (s *Store) Delete(name string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, undo := s.deleteLocked(name)
+	if err := s.commitTombstones(undo); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// Update replaces the document named name (or adds it if absent). The old
+// version's tombstone and the new version's segment reach disk in a single
+// manifest commit, so a crash never leaves both or neither.
+func (s *Store) Update(name, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, undo := s.deleteLocked(name)
+	s.buf.Add(name, text)
+	if len(undo) > 0 || s.buf.NumDocs() >= s.opt.FlushDocs {
+		if err := s.flushLocked(); err != nil {
+			for _, u := range undo {
+				u.seg.unmarkDead(u.doc)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+type tombstone struct {
+	seg *Index
+	doc int
+}
+
+// deleteLocked tombstones live docs named name, returning the count and the
+// ones that live in on-disk segments (which need a manifest commit).
+func (s *Store) deleteLocked(name string) (int, []tombstone) {
+	n := 0
+	var undo []tombstone
+	for _, g := range s.segs {
+		for _, d := range g.liveDocs(name) {
+			g.markDead(d)
+			undo = append(undo, tombstone{g, d})
+			n++
+		}
+	}
+	for _, d := range s.buf.liveDocs(name) {
+		s.buf.markDead(d)
+		n++
+	}
+	return n, undo
+}
+
+func (s *Store) commitTombstones(undo []tombstone) error {
+	if len(undo) == 0 {
+		return nil
+	}
+	if err := s.commit(s.man); err != nil {
+		for _, u := range undo {
+			u.seg.unmarkDead(u.doc)
+		}
+		return err
+	}
+	return nil
 }
 
 // Search parses qs leniently (like Index.Search) and ranks across all segments.
@@ -169,8 +261,12 @@ func (s *Store) SearchQuery(q query.Query, k int) []Hit {
 }
 
 func (s *Store) flushLocked() error {
-	if s.buf.NumDocs() == 0 {
+	if s.buf.NumLive() == 0 {
+		s.buf = New() // nothing live: drop any buffered tombstoned docs
 		return nil
+	}
+	if len(s.buf.dead) > 0 {
+		s.buf = Merge(s.buf) // flush only live documents
 	}
 	name := fmt.Sprintf("seg-%06d.inkseg", s.man.NextID)
 	if err := s.buf.WriteFile(filepath.Join(s.dir, name)); err != nil {
@@ -252,6 +348,26 @@ func (s *Store) findRun() (int, int) {
 // commit atomically replaces the manifest (temp file, fsync, rename, fsync of
 // the directory) and, on success, adopts it as the current state.
 func (s *Store) commit(m manifest) error {
+	// Tombstones are derived from the in-memory segments, so every commit
+	// persists all current deletions and forgets those of segments that left.
+	m.Deleted = nil
+	keep := map[string]bool{}
+	for _, n := range m.Segments {
+		keep[n] = true
+	}
+	for i, n := range s.man.Segments {
+		if g := s.segs[i]; keep[n] && len(g.dead) > 0 {
+			ids := make([]int, 0, len(g.dead))
+			for d := range g.dead {
+				ids = append(ids, d)
+			}
+			sort.Ints(ids)
+			if m.Deleted == nil {
+				m.Deleted = map[string][]int{}
+			}
+			m.Deleted[n] = ids
+		}
+	}
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
