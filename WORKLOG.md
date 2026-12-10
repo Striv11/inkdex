@@ -28,3 +28,10 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Tests: store results DeepEqual a single index (also with an unflushed tail), merge reduces segment count with identical results, merged postings equal a single index, tier policy bounds segment count, reopen persists, orphan/tmp cleanup, corrupt/missing segment rejected, race test.
 - Learned: per-segment BM25 would silently change rankings after merges; global stats plus adjacent-only merges is what makes "identical before and after" hold exactly, even for float scores.
 - Next: tombstone deletes/updates dropped on merge, and highlighted snippets (Day 5). The CLI does not use `Store` yet.
+
+## 2026-12-11 — Day 5
+- Deletes and updates via tombstones: `Store.Delete` / `Store.Update`. Segment deletions persist in the MANIFEST (`deleted` per segment), buffer deletions are dropped at flush, and `Merge` physically removes dead docs (remapping ids). `Update` commits the tombstone and the new segment in one manifest write.
+- Dead documents are excluded from N, average length and document frequency, so results equal an index that never held them. Tests compare against a freshly built reference by (name, score), since doc ids shift once tombstones are dropped; also covered: reopen, merge cleanup, bad tombstone rejected, delete-everything-in-buffer, `Encode` skipping dead docs.
+- New `internal/snippet` plus `analysis.AnalyzeSpans` (byte offsets): densest-window selection, phrase highlights across stopword gaps, no split highlights, unicode-safe; the CLI prints a snippet under each hit (`-snippets=false` to disable).
+- Learned: ranking stats must ignore tombstones, otherwise merging would silently change scores (Lucene accepts that; I kept the "identical before/after" invariant instead).
+- Next: Day 6, `inkdex serve` with a JSON `/search` API and web UI with highlights and an empty state. The server will need a place to get document text for snippets (store it alongside the index, or re-read files).

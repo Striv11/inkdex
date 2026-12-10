@@ -18,7 +18,7 @@ query -> parse (terms, "phrases", -not) -> per-segment postings -> BM25 -> top-k
 ```
 Invariants: postings are sorted by doc id; positions count stopwords so phrase distances stay correct; segments are immutable once written.
 
-Packages: `internal/analysis` (tokenizer, stemmer), `internal/query` (query parser), `internal/index` (index, phrase matching, BM25), `cmd/inkdex` (CLI).
+Packages: `internal/analysis` (tokenizer, stemmer, token spans), `internal/query` (query parser), `internal/index` (index, phrase matching, BM25, segments), `internal/snippet` (highlighted excerpts), `cmd/inkdex` (CLI).
 
 ## Setup
 Requires Go 1.22+.
@@ -28,12 +28,14 @@ go run ./cmd/inkdex search examples/corpus "ranking documents"
 ```
 
 ## Demo
-Status: **Day 1 CLI works** (in-memory index, BM25):
+Status: **CLI works** (in-memory index, BM25, highlighted snippets):
 ```
 $ go run ./cmd/inkdex search examples/corpus "ranking documents"
 3 docs indexed, 1 hits
  1. search.txt                               2.171
+      Inverted indexes map terms to the [documents] containing them. BM25 [ranks] [documents] by term frequency and rarity.
 ```
+`-snippets=false` turns the excerpt off.
 Planned: web UI with highlighted snippets, and a benchmark on a Wikipedia-sized corpus.
 
 ## Query syntax
@@ -51,6 +53,11 @@ Phrases are scored like terms using their phrase frequency. An unterminated quot
 ## Segments, flush and merge
 `index.Open(dir, Options{FlushDocs, MergeFactor})` returns a `Store`: an in-memory buffer plus immutable segment files (`seg-NNNNNN.inkseg`) listed in a `MANIFEST` (JSON, replaced via temp file + fsync + rename + directory fsync). The buffer flushes to a new segment at `FlushDocs` documents; a tiered policy then merges any `MergeFactor` adjacent segments of the same size tier. Only adjacent segments merge, so global doc order (and tie-breaking) never changes. Search uses global statistics (doc count, average length, document frequency) across segments, so ranking is identical before and after a merge and identical to one big index. Crash safety: new segment files are written before the manifest commit and old ones deleted after; `Open` removes any file the manifest does not reference. Unflushed documents are not durable until `Flush`.
 
+## Deletes, updates and snippets
+`Store.Delete(name)` and `Store.Update(name, text)` use tombstones. A deleted document in a segment is recorded in the manifest (`deleted`: segment file -> doc ids), so segments stay immutable; deletions in the unflushed buffer are simply dropped at flush. Tombstoned documents are invisible to matching **and** to ranking statistics (doc count, average length, document frequency), so scores equal those of an index that never held them. Merging physically drops them and removes their manifest entries. `Update` commits the old version's tombstone and the new version's segment in one manifest write, so a crash leaves the old or the new document, never neither. Names are keys: deleting removes every live document with that name.
+
+`snippet.Make(text, query, Options{Width, Pre, Post})` cuts the window (about `Width` bytes, default 160) holding the most matches, wraps each in `Pre`/`Post` (default `[` `]`), collapses whitespace and marks truncation with `…`. It reuses the analyzer's token spans, so stemmed terms and stopword-gapped phrases highlight exactly as they match; excluded clauses are not highlighted. The index does not store text, so the caller supplies it (the CLI keeps file contents in memory).
+
 ## Design decisions & trade-offs
 - Segments are decoded fully into memory on open; a lazily-read term dictionary is a possible later optimization.
 - Light suffix stemmer instead of full Porter: predictable, easy to test, occasional odd stems (`foxes` -> `foxe`) that are consistent between index and query time.
@@ -63,7 +70,7 @@ See [PLAN.md](PLAN.md).
 - [x] Query parser and phrase queries
 - [x] On-disk segment format
 - [x] Multi-segment store, flush, tiered merge, atomic manifest
-- [ ] Deletes, updates, snippets
+- [x] Deletes, updates, snippets
 - [ ] HTTP API and web UI
 - [ ] Benchmarks and docs
 
