@@ -1,6 +1,6 @@
 // Command inkdex indexes a directory of text files and searches it.
 //
-//	inkdex search [-k N] <dir> <query...>
+//	inkdex search [-k N] [-snippets=false] <dir> <query...>
 package main
 
 import (
@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/Striv11/inkdex/internal/index"
+	"github.com/Striv11/inkdex/internal/query"
+	"github.com/Striv11/inkdex/internal/snippet"
 )
 
 func main() {
@@ -23,30 +25,44 @@ func main() {
 
 func run(args []string, out *os.File) error {
 	if len(args) == 0 || args[0] != "search" {
-		return fmt.Errorf("usage: inkdex search [-k N] <dir> <query...>")
+		return fmt.Errorf("usage: inkdex search [-k N] [-snippets=false] <dir> <query...>")
 	}
 	fl := flag.NewFlagSet("search", flag.ContinueOnError)
 	k := fl.Int("k", 10, "number of results")
+	snippets := fl.Bool("snippets", true, "show a highlighted excerpt under each hit")
 	if err := fl.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fl.NArg() < 2 {
-		return fmt.Errorf("usage: inkdex search [-k N] <dir> <query...>")
+		return fmt.Errorf("usage: inkdex search [-k N] [-snippets=false] <dir> <query...>")
 	}
-	ix, err := buildIndex(fl.Arg(0))
+	ix, texts, err := buildIndex(fl.Arg(0))
 	if err != nil {
 		return err
 	}
-	hits := ix.Search(strings.Join(fl.Args()[1:], " "), *k)
+	qs := strings.Join(fl.Args()[1:], " ")
+	q, err := query.Parse(qs)
+	if err != nil { // unterminated quote: fall back to plain terms, like Index.Search
+		q, _ = query.Parse(strings.ReplaceAll(qs, `"`, " "))
+	}
+	hits := ix.SearchQuery(q, *k)
 	fmt.Fprintf(out, "%d docs indexed, %d hits\n", ix.NumDocs(), len(hits))
 	for i, h := range hits {
 		fmt.Fprintf(out, "%2d. %-40s %.3f\n", i+1, h.Name, h.Score)
+		if *snippets {
+			if sn := snippet.Make(texts[h.Name], q, snippet.Options{}); sn != "" {
+				fmt.Fprintf(out, "      %s\n", sn)
+			}
+		}
 	}
 	return nil
 }
 
-func buildIndex(dir string) (*index.Index, error) {
+// buildIndex indexes every .txt/.md file under dir and also returns the texts
+// by name, which snippets are cut from.
+func buildIndex(dir string) (*index.Index, map[string]string, error) {
 	ix := index.New()
+	texts := map[string]string{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -62,7 +78,8 @@ func buildIndex(dir string) (*index.Index, error) {
 		}
 		rel, _ := filepath.Rel(dir, p)
 		ix.Add(rel, string(data))
+		texts[rel] = string(data)
 		return nil
 	})
-	return ix, err
+	return ix, texts, err
 }

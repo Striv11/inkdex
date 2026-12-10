@@ -28,3 +28,22 @@ func TestUsage(t *testing.T) {
 		t.Fatal("expected usage error")
 	}
 }
+
+func TestSearchCLISnippets(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("the president of the united states\nspoke"), 0o644)
+	run1 := func(args ...string) string {
+		outf, _ := os.Create(filepath.Join(t.TempDir(), "out"))
+		if err := run(append([]string{"search"}, args...), outf); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(outf.Name())
+		return string(b)
+	}
+	if got := run1(dir, `"president of the united"`); !strings.Contains(got, "the [president of the united] states spoke") {
+		t.Fatalf("missing snippet:\n%s", got)
+	}
+	if got := run1("-snippets=false", dir, "president"); strings.Contains(got, "[president]") {
+		t.Fatalf("snippet shown despite flag:\n%s", got)
+	}
+}
