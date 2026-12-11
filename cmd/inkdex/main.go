@@ -1,18 +1,22 @@
 // Command inkdex indexes a directory of text files and searches it.
 //
 //	inkdex search [-k N] [-snippets=false] <dir> <query...>
+//	inkdex serve [-addr host:port] <dir>
 package main
 
 import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Striv11/inkdex/internal/index"
 	"github.com/Striv11/inkdex/internal/query"
+	"github.com/Striv11/inkdex/internal/server"
 	"github.com/Striv11/inkdex/internal/snippet"
 )
 
@@ -23,9 +27,14 @@ func main() {
 	}
 }
 
+const usage = "usage: inkdex search [-k N] [-snippets=false] <dir> <query...>\n       inkdex serve [-addr host:port] <dir>"
+
 func run(args []string, out *os.File) error {
+	if len(args) > 0 && args[0] == "serve" {
+		return serve(args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "search" {
-		return fmt.Errorf("usage: inkdex search [-k N] [-snippets=false] <dir> <query...>")
+		return fmt.Errorf(usage)
 	}
 	fl := flag.NewFlagSet("search", flag.ContinueOnError)
 	k := fl.Int("k", 10, "number of results")
@@ -34,7 +43,7 @@ func run(args []string, out *os.File) error {
 		return err
 	}
 	if fl.NArg() < 2 {
-		return fmt.Errorf("usage: inkdex search [-k N] [-snippets=false] <dir> <query...>")
+		return fmt.Errorf(usage)
 	}
 	ix, texts, err := buildIndex(fl.Arg(0))
 	if err != nil {
@@ -56,6 +65,25 @@ func run(args []string, out *os.File) error {
 		}
 	}
 	return nil
+}
+
+// serve indexes dir and serves the web UI and JSON API until the process ends.
+func serve(args []string, out *os.File) error {
+	fl := flag.NewFlagSet("serve", flag.ContinueOnError)
+	addr := fl.String("addr", "127.0.0.1:8080", "listen address")
+	if err := fl.Parse(args); err != nil {
+		return err
+	}
+	if fl.NArg() != 1 {
+		return fmt.Errorf(usage)
+	}
+	ix, texts, err := buildIndex(fl.Arg(0))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%d docs indexed; listening on http://%s\n", ix.NumDocs(), *addr)
+	srv := &http.Server{Addr: *addr, Handler: server.Handler(ix, texts), ReadHeaderTimeout: 5 * time.Second}
+	return srv.ListenAndServe()
 }
 
 // buildIndex indexes every .txt/.md file under dir and also returns the texts

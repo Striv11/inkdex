@@ -35,3 +35,10 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - New `internal/snippet` plus `analysis.AnalyzeSpans` (byte offsets): densest-window selection, phrase highlights across stopword gaps, no split highlights, unicode-safe; the CLI prints a snippet under each hit (`-snippets=false` to disable).
 - Learned: ranking stats must ignore tombstones, otherwise merging would silently change scores (Lucene accepts that; I kept the "identical before/after" invariant instead).
 - Next: Day 6, `inkdex serve` with a JSON `/search` API and web UI with highlights and an empty state. The server will need a place to get document text for snippets (store it alongside the index, or re-read files).
+
+## 2026-12-12 — Day 6
+- New `internal/server`: `/search?q=&k=` JSON API (400 on missing query or bad `k`, 405 on non-GET, unterminated quotes fall back to plain terms) and an embedded single-page UI with debounced search, an empty-state prompt, a no-results message and highlighted snippets.
+- `inkdex serve [-addr] <dir>` builds the in-memory index and keeps file text in memory for snippets (the Day 5 open question: re-reading files on each query was not worth it at this scale).
+- Highlights travel as `\x01`/`\x02` markers instead of HTML, and the UI builds DOM nodes with `textContent`; a test checks the UI avoids `innerHTML` and that a `<script>` in a document stays inert data.
+- Tests use httptest for hits, phrases, exclusions, limits, error codes, UI states, plus an end-to-end test over `examples/corpus`; also smoke-tested the real binary with curl.
+- Next: Day 7 — benchmarks on a generated 100k-doc corpus (index throughput, p50/p99 latency), record in README. The server still uses the in-memory `Index`, not `Store`; wiring `Store` in would need text storage.

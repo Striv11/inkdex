@@ -18,7 +18,7 @@ query -> parse (terms, "phrases", -not) -> per-segment postings -> BM25 -> top-k
 ```
 Invariants: postings are sorted by doc id; positions count stopwords so phrase distances stay correct; segments are immutable once written.
 
-Packages: `internal/analysis` (tokenizer, stemmer, token spans), `internal/query` (query parser), `internal/index` (index, phrase matching, BM25, segments), `internal/snippet` (highlighted excerpts), `cmd/inkdex` (CLI).
+Packages: `internal/analysis` (tokenizer, stemmer, token spans), `internal/query` (query parser), `internal/index` (index, phrase matching, BM25, segments), `internal/snippet` (highlighted excerpts), `internal/server` (HTTP API and web UI), `cmd/inkdex` (CLI).
 
 ## Setup
 Requires Go 1.22+.
@@ -28,7 +28,7 @@ go run ./cmd/inkdex search examples/corpus "ranking documents"
 ```
 
 ## Demo
-Status: **CLI works** (in-memory index, BM25, highlighted snippets):
+Status: **CLI and web UI work** (in-memory index, BM25, highlighted snippets):
 ```
 $ go run ./cmd/inkdex search examples/corpus "ranking documents"
 3 docs indexed, 1 hits
@@ -36,7 +36,10 @@ $ go run ./cmd/inkdex search examples/corpus "ranking documents"
       Inverted indexes map terms to the [documents] containing them. BM25 [ranks] [documents] by term frequency and rarity.
 ```
 `-snippets=false` turns the excerpt off.
-Planned: web UI with highlighted snippets, and a benchmark on a Wikipedia-sized corpus.
+
+Web UI and API: `go run ./cmd/inkdex serve [-addr 127.0.0.1:8080] examples/corpus`, then open http://127.0.0.1:8080/.
+
+Planned: a benchmark on a large generated corpus.
 
 ## Query syntax
 | Query | Meaning |
@@ -58,6 +61,13 @@ Phrases are scored like terms using their phrase frequency. An unterminated quot
 
 `snippet.Make(text, query, Options{Width, Pre, Post})` cuts the window (about `Width` bytes, default 160) holding the most matches, wraps each in `Pre`/`Post` (default `[` `]`), collapses whitespace and marks truncation with `…`. It reuses the analyzer's token spans, so stemmed terms and stopword-gapped phrases highlight exactly as they match; excluded clauses are not highlighted. The index does not store text, so the caller supplies it (the CLI keeps file contents in memory).
 
+## HTTP API and web UI
+`inkdex serve <dir>` indexes the `.txt`/`.md` files once at startup (re-read files to refresh by restarting) and serves:
+- `GET /search?q=<query>&k=<1..100, default 10>` -> `{"query", "docs", "hits":[{"name","score","snippet"}]}`. Same query syntax as the CLI. Missing `q` or a bad `k` returns 400. `hits` is always an array.
+- `GET /` -> a single-page UI with search-as-you-type, an empty-state prompt and a no-results message.
+
+Snippet matches are wrapped in the control characters `\u0001` and `\u0002` rather than HTML, so the UI builds `<mark>` nodes via the DOM and document text is never interpreted as markup. The server binds to localhost by default and has no authentication.
+
 ## Design decisions & trade-offs
 - Segments are decoded fully into memory on open; a lazily-read term dictionary is a possible later optimization.
 - Light suffix stemmer instead of full Porter: predictable, easy to test, occasional odd stems (`foxes` -> `foxe`) that are consistent between index and query time.
@@ -71,7 +81,7 @@ See [PLAN.md](PLAN.md).
 - [x] On-disk segment format
 - [x] Multi-segment store, flush, tiered merge, atomic manifest
 - [x] Deletes, updates, snippets
-- [ ] HTTP API and web UI
+- [x] HTTP API and web UI
 - [ ] Benchmarks and docs
 
 ## License

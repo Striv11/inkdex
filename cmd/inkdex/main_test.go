@@ -1,6 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+
+	"github.com/Striv11/inkdex/internal/server"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,5 +50,29 @@ func TestSearchCLISnippets(t *testing.T) {
 	}
 	if got := run1("-snippets=false", dir, "president"); strings.Contains(got, "[president]") {
 		t.Fatalf("snippet shown despite flag:\n%s", got)
+	}
+}
+
+func TestServeUsageAndEndToEnd(t *testing.T) {
+	if err := run([]string{"serve"}, os.Stdout); err == nil {
+		t.Fatal("expected usage error without dir")
+	}
+	ix, texts, err := buildIndex("../../examples/corpus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(server.Handler(ix, texts))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/search?q=ranking+documents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var r server.Response
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Hits) == 0 || r.Hits[0].Name != "search.txt" {
+		t.Fatalf("unexpected hits %+v", r)
 	}
 }
