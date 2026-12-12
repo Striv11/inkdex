@@ -76,3 +76,17 @@ func TestServeUsageAndEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected hits %+v", r)
 	}
 }
+
+func TestBenchCLI(t *testing.T) {
+	outf, _ := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err := run([]string{"bench", "-docs", "200", "-queries", "20"}, outf); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(outf.Name())
+	if !strings.Contains(string(b), "indexed 200 docs") || !strings.Contains(string(b), "p99") {
+		t.Fatalf("bad output:\n%s", b)
+	}
+	if run([]string{"bench", "-docs", "0"}, outf) == nil {
+		t.Fatal("expected error for -docs 0")
+	}
+}

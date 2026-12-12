@@ -42,3 +42,10 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Highlights travel as `\x01`/`\x02` markers instead of HTML, and the UI builds DOM nodes with `textContent`; a test checks the UI avoids `innerHTML` and that a `<script>` in a document stays inert data.
 - Tests use httptest for hits, phrases, exclusions, limits, error codes, UI states, plus an end-to-end test over `examples/corpus`; also smoke-tested the real binary with curl.
 - Next: Day 7 — benchmarks on a generated 100k-doc corpus (index throughput, p50/p99 latency), record in README. The server still uses the in-memory `Index`, not `Store`; wiring `Store` in would need text storage.
+
+## 2026-12-13 — Day 7
+- New `internal/bench`: deterministic Zipf corpus generator, `Run` measuring index throughput and p50/p99/max query latency (nearest-rank percentiles), Go benchmarks, and `inkdex bench` CLI.
+- Tests: percentile math, seeded determinism, every vocabulary word analyses to one distinct token (otherwise the corpus would silently differ from intent), Zipf skew, small end-to-end run, CLI output and bad flags.
+- Result on 100k docs: ~39k docs/s indexing, p50 5.7ms, p99 110ms. The tail comes from queries with very common terms, since every posting is scored.
+- Learned: the first vocabulary used digits, which the tokenizer splits; a test on analyzer output caught that class of bug.
+- Plan complete. Added stretch items (WAND, serving from Store). Next: block-max WAND to cut the p99.

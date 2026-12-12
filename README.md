@@ -18,7 +18,7 @@ query -> parse (terms, "phrases", -not) -> per-segment postings -> BM25 -> top-k
 ```
 Invariants: postings are sorted by doc id; positions count stopwords so phrase distances stay correct; segments are immutable once written.
 
-Packages: `internal/analysis` (tokenizer, stemmer, token spans), `internal/query` (query parser), `internal/index` (index, phrase matching, BM25, segments), `internal/snippet` (highlighted excerpts), `internal/server` (HTTP API and web UI), `cmd/inkdex` (CLI).
+Packages: `internal/bench` (corpus generator and benchmark), `internal/analysis` (tokenizer, stemmer, token spans), `internal/query` (query parser), `internal/index` (index, phrase matching, BM25, segments), `internal/snippet` (highlighted excerpts), `internal/server` (HTTP API and web UI), `cmd/inkdex` (CLI).
 
 ## Setup
 Requires Go 1.22+.
@@ -28,7 +28,7 @@ go run ./cmd/inkdex search examples/corpus "ranking documents"
 ```
 
 ## Demo
-Status: **CLI and web UI work** (in-memory index, BM25, highlighted snippets):
+Status: **complete; CLI, web UI and benchmark work** (in-memory index, BM25, highlighted snippets):
 ```
 $ go run ./cmd/inkdex search examples/corpus "ranking documents"
 3 docs indexed, 1 hits
@@ -39,7 +39,15 @@ $ go run ./cmd/inkdex search examples/corpus "ranking documents"
 
 Web UI and API: `go run ./cmd/inkdex serve [-addr 127.0.0.1:8080] examples/corpus`, then open http://127.0.0.1:8080/.
 
-Planned: a benchmark on a large generated corpus.
+## Benchmarks
+`go run ./cmd/inkdex bench [-docs 100000] [-queries 2000] [-seed 1]` generates a deterministic Zipf-distributed corpus (60 words per doc, 20k-word vocabulary), indexes it in memory and times a mix of 1-3 term queries and quoted phrases (top 10). `go test -bench . ./internal/bench` has the Go benchmarks.
+
+Sample run, 100k docs, 2 vCPU CI-class Linux machine (single-threaded, in-memory `Index`):
+```
+indexed 100000 docs in 2.554s (39153 docs/s)
+2000 queries: p50 5.672ms  p99 110.369ms  max 183.633ms  (74 q/s)
+```
+The p99 is dominated by queries containing the most frequent words, whose postings cover most of the corpus; every matching doc is scored, so cost is linear in postings length. Block-max WAND (see PLAN.md stretch) targets exactly this. Numbers vary by machine.
 
 ## Query syntax
 | Query | Meaning |
@@ -82,7 +90,7 @@ See [PLAN.md](PLAN.md).
 - [x] Multi-segment store, flush, tiered merge, atomic manifest
 - [x] Deletes, updates, snippets
 - [x] HTTP API and web UI
-- [ ] Benchmarks and docs
+- [x] Benchmarks and docs
 
 ## License
 MIT. See [LICENSE](LICENSE).

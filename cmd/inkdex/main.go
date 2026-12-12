@@ -2,6 +2,7 @@
 //
 //	inkdex search [-k N] [-snippets=false] <dir> <query...>
 //	inkdex serve [-addr host:port] <dir>
+//	inkdex bench [-docs N] [-queries N] [-seed N]
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Striv11/inkdex/internal/bench"
 	"github.com/Striv11/inkdex/internal/index"
 	"github.com/Striv11/inkdex/internal/query"
 	"github.com/Striv11/inkdex/internal/server"
@@ -27,11 +29,14 @@ func main() {
 	}
 }
 
-const usage = "usage: inkdex search [-k N] [-snippets=false] <dir> <query...>\n       inkdex serve [-addr host:port] <dir>"
+const usage = "usage: inkdex search [-k N] [-snippets=false] <dir> <query...>\n       inkdex serve [-addr host:port] <dir>\n       inkdex bench [-docs N] [-queries N] [-seed N]"
 
 func run(args []string, out *os.File) error {
 	if len(args) > 0 && args[0] == "serve" {
 		return serve(args[1:], out)
+	}
+	if len(args) > 0 && args[0] == "bench" {
+		return benchCmd(args[1:], out)
 	}
 	if len(args) == 0 || args[0] != "search" {
 		return fmt.Errorf(usage)
@@ -110,4 +115,22 @@ func buildIndex(dir string) (*index.Index, map[string]string, error) {
 		return nil
 	})
 	return ix, texts, err
+}
+
+// benchCmd runs the synthetic benchmark and prints indexing throughput and
+// query latency percentiles.
+func benchCmd(args []string, out *os.File) error {
+	fl := flag.NewFlagSet("bench", flag.ContinueOnError)
+	c := bench.Config{}
+	fl.IntVar(&c.Docs, "docs", 100000, "documents to generate")
+	fl.IntVar(&c.Queries, "queries", 2000, "timed queries")
+	fl.Int64Var(&c.Seed, "seed", 1, "generator seed")
+	if err := fl.Parse(args); err != nil {
+		return err
+	}
+	if c.Docs < 1 || c.Queries < 1 {
+		return fmt.Errorf("-docs and -queries must be positive")
+	}
+	fmt.Fprintln(out, bench.Run(c))
+	return nil
 }
